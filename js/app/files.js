@@ -15,7 +15,14 @@ function decode(buf) {
   }
   return { text: out.join('\n'), enc: 'TIS-620' };
 }
-function wanted(name) { return /\.(txt|log)(\.\d+)?$/i.test(name) || !/\.[a-z0-9]{2,4}$/i.test(name); }
+function wanted(name) {
+  var b = name.split('/').pop();
+  if (/^CPUTIME\d*\.LOG$/i.test(b)) return false;       // OPOS binary counter file
+  if (/^(POSLOG|BackupLog)\.\d{3}$/i.test(b)) return true; // NEC OPOS LOGGER
+  return /\.(txt|log)(\.\d+)?$/i.test(name) || !/\.[a-z0-9]{2,4}$/i.test(name);
+}
+// year of the pull folder <PC>_<yyyyMMdd_HHmmss>, for OPOS lines that carry no year
+function pathYear(path) { var m = /_((?:19|20|25)\d\d)\d{4}_\d{6}(\/|$)/.exec(path); if (!m) return 0; var y = +m[1]; return y > 2400 ? y - 543 : y; }
 
 async function ingest(items) { // items: [{path, file}|{path, text}]
   var out = [], skipped = 0;
@@ -45,7 +52,7 @@ async function ingest(items) { // items: [{path, file}|{path, text}]
     setStatus('กำลังอ่าน ' + (k + 1) + '/' + out.length + ' · ' + o.path);
     await new Promise(function (r) { setTimeout(r, 0); });
     var d = o.text != null ? { text: o.text, enc: 'UTF-8' } : decode(o.buf);
-    var entries = Core.parseText(d.text);
+    var entries = Core.parseText(d.text, { year: pathYear(o.path) });
     var det = Core.detectType(entries, o.path);
     var fffd = (d.text.match(/\uFFFD/g) || []).length;
     var sig = entries.length + ':' + (entries[0] ? entries[0].raw : '') + ':' + (entries.length ? entries[entries.length - 1].raw : '');

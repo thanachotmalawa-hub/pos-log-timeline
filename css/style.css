@@ -31,7 +31,7 @@ img{max-width:100%}
   --ok-bg: #dcf2e6;
   --sel: #e4f3ea;
   --c-ACT: #1d5fa8; --c-ITP: #0b7f80; --c-DEBUG: #6b7787; --c-MSG: #a85a12;
-  --c-COU: #7b3fa0; --c-EDC: #b1336f; --c-CMS: #3d7d2e; --c-SMF: #8a6d00; --c-PMS: #4a6b8a; --c-BOOT: #17784b; --c-WIN: #9a3b12; --c-OTHER: #8a8f98;
+  --c-COU: #7b3fa0; --c-EDC: #b1336f; --c-CMS: #3d7d2e; --c-SMF: #8a6d00; --c-PMS: #4a6b8a; --c-BOOT: #17784b; --c-WIN: #9a3b12; --c-OPOS: #5b4a9e; --c-OTHER: #8a8f98;
   --f-ui: "IBM Plex Sans Thai", "Leelawadee UI", Tahoma, system-ui, sans-serif;
   --f-mono: "IBM Plex Mono", Consolas, "Courier New", monospace;
 }
@@ -141,7 +141,7 @@ table.ptbl tr.tot td { border-top: 2px solid var(--line); font-weight: 600; }
 .chip { display: inline-flex; align-items: center; gap: 5px; font-family: var(--f-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--sc, var(--muted)); }
 .chip::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--sc, var(--muted)); flex: none; }
 .s-ACT { --sc: var(--c-ACT); } .s-ITP { --sc: var(--c-ITP); } .s-DEBUG { --sc: var(--c-DEBUG); } .s-MSG { --sc: var(--c-MSG); }
-.s-COU { --sc: var(--c-COU); } .s-EDC { --sc: var(--c-EDC); } .s-CMS { --sc: var(--c-CMS); } .s-SMF { --sc: var(--c-SMF); } .s-PMS { --sc: var(--c-PMS); } .s-BOOT { --sc: var(--c-BOOT); } .s-WIN { --sc: var(--c-WIN); } .s-OTHER { --sc: var(--c-OTHER); }
+.s-COU { --sc: var(--c-COU); } .s-EDC { --sc: var(--c-EDC); } .s-CMS { --sc: var(--c-CMS); } .s-SMF { --sc: var(--c-SMF); } .s-PMS { --sc: var(--c-PMS); } .s-BOOT { --sc: var(--c-BOOT); } .s-WIN { --sc: var(--c-WIN); } .s-OPOS { --sc: var(--c-OPOS); } .s-OTHER { --sc: var(--c-OTHER); }
 
 /* lanes */
 .lanes-wrap { position: relative; }

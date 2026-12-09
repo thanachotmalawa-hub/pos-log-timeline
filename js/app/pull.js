@@ -14,10 +14,14 @@ var PULL_ROOMS = [
   { id: 'LOGCMS',        path: 'SAF\\Log\\LOGCMS',        series: [['log_*', 0]],                                        ex: 'log_20261024.txt, .txt.1' },
   { id: 'COMMON_SIGNON', path: 'SMF\\log\\COMMON_SIGNON', series: [['log_*', 0]],                                        ex: 'log_20261024.txt' },
   { id: 'DMF',           path: 'DMF\\Log',                series: [['DebugLog*', 0], ['StartUpLog*', 1], ['DebugStartupLog_*', 1]], ex: 'DebugLog.txt, DebugLog.txt_20261024_1.log, StartUpLog.log, DebugStartupLog_20261024.txt' },
-  { id: 'COU',           path: 'COU\\Log',                series: [['log_*', 0]],                                        ex: 'log_20261024.txt' }
+  { id: 'COU',           path: 'COU\\Log',                series: [['log_*', 0]],                                        ex: 'log_20261024.txt' },
+  // NEC OPOS driver log: keyboard (which program got each key), touch screen, cash drawer. Not under C:\Store.
+  // One series: BackupLog.NNN and POSLOG.00N rotate at 1 MB; CPUTIME*.LOG is binary and skipped.
+  { id: 'OPOS',          path: 'C:\\Opos\\Nec\\LOGGER',     series: [['*', 0, 'CPUTIME*']],                               ex: 'BackupLog.034, POSLOG.000, POSLOG.001 (ไฟล์ละ 1 MB)' }
 ];
+function roomDir(r) { return /^[A-Za-z]:\\/.test(r.path) ? r.path : 'C:\\Store\\' + r.path; }
 var PULL_KEY = 'posLogTimeline.pull.v1';
-var PULL_VER = 'รุ่น 2026-11-06a (สร้างโฟลเดอร์ pull_log เสมอ)';
+var PULL_VER = 'รุ่น 2026-12-09a (เพิ่ม OPOS · Event Log บันทึกไฟล์เสมอ)';
 // Windows Event Log (Get-EventLog, PowerShell 2.0+). Saved files go to <pull folder>\WINEVENT\EVENT_<log>.txt
 var PULL_EVLOGS = [
   { id: 'Application', ex: 'Application Error / Application Hang / .NET Runtime ของโปรแกรม POS' },
@@ -30,7 +34,7 @@ var PULL_EV_KEEP = '41,1074,6005,6006,6008,6009,6013';
    No double quotes and no % anywhere: the code travels inside cmd.exe "..." */
 function pullPs() {
   var rows = [];
-  PULL_ROOMS.forEach(function (r) { r.series.forEach(function (s) { rows.push("@('" + r.id + "','" + r.path + "','" + s[0] + "'," + s[1] + ')'); }); });
+  PULL_ROOMS.forEach(function (r) { r.series.forEach(function (s) { rows.push("@('" + r.id + "','" + r.path + "','" + s[0] + "'," + s[1] + ",'" + (s[2] || '') + "')"); }); });
   return [
     "$inv=[Globalization.CultureInfo]::InvariantCulture;$f=[datetime]::Parse('{FROM}',$inv);$t=[datetime]::Parse('{TO}',$inv);$dry={DRY};$su={SU};",
     '$all=@(' + rows.join(',') + ');',
@@ -38,9 +42,9 @@ function pullPs() {
     "$out='C:\\pull_log\\'+$env:COMPUTERNAME+'_{STAMP}';",
     "'RUN  '+[Environment]::UserName+' on '+$env:COMPUTERNAME;'TIME '+$f.ToString('yyyy-MM-dd HH:mm:ss',$inv)+' -> '+$t.ToString('yyyy-MM-dd HH:mm:ss',$inv);if($dry){'MODE DRY RUN (list only, nothing copied)'}else{'TO   '+$out};",
     '$total=0;',
-    "foreach($r in $all){if($want -notcontains $r[0]){continue};$src=Join-Path 'C:\\Store' $r[1];",
+    "foreach($r in $all){if($want -notcontains $r[0]){continue};$src=$(if($r[1] -like '?:\\*'){$r[1]}else{Join-Path 'C:\\Store' $r[1]});",
     "if(-not(Test-Path $src)){'MISS '+$r[0]+' : '+$src;continue};",
-    '$files=@(Get-ChildItem -Path $src -Filter $r[2]|Where-Object{-not $_.PSIsContainer}|Sort-Object LastWriteTime);$prev=[datetime]::MinValue;$n=0;',
+    '$files=@(Get-ChildItem -Path $src -Filter $r[2]|Where-Object{-not $_.PSIsContainer -and (-not $r[4] -or $_.Name -notlike $r[4])}|Sort-Object LastWriteTime);$prev=[datetime]::MinValue;$n=0;',
     "foreach($i in $files){$w=$i.LastWriteTime;if(($w -ge $f -and $prev -le $t) -or ($su -and $r[3] -and $w.Date -ge $f.Date -and $w.Date -le $t.Date)){$line='  '+$r[0]+'\\'+$i.Name+'  '+$w.ToString('MM-dd HH:mm:ss',$inv)+'  '+[math]::Round($i.Length/1KB)+' KB';",
     "if($dry){$line;$n++}else{try{$dst=Join-Path $out $r[0];if(-not(Test-Path $dst)){New-Item -Path $dst -ItemType Directory -Force -ErrorAction Stop|Out-Null};Copy-Item -Path $i.FullName -Destination $dst -Force -ErrorAction Stop;$line;$n++}catch{'ERR  '+$r[0]+'\\'+$i.Name+' : '+$_.Exception.Message}}};$prev=$w};",
     "'OK   '+$r[0]+' '+$r[2]+' : '+$n+' of '+$files.Count;$total+=$n};",
@@ -68,7 +72,7 @@ function pullEvPs() {
     "if($show){foreach($r in $rows){$x='  '+$r[0].Substring(0,19)+'  '+$r[1]+'  '+$r[3]+' ('+$r[2]+')  '+$r[4];if($x.Length -gt 250){$x=$x.Substring(0,250)};W $x}};",
     "if($save){if($dry){W ('  DRY RUN: '+$ln+' not saved')}elseif($rows.Count){try{if(-not(Test-Path $out)){New-Item -Path $out -ItemType Directory -Force -ErrorAction Stop|Out-Null};",
     "$p=Join-Path $out ('EVENT_'+$ln+'.txt');$txt=@();foreach($r in $rows){$txt+=$r[0]+'|'+$r[1]+'|'+$r[2]+'|'+$r[3]+'||log.win.'+$ln.ToLower()+'|WIN|'+$r[3]+'|'+$r[1]+'|'+$r[2]+'|'+$r[4]};",
-    "[IO.File]::WriteAllLines($p,[string[]]$txt,(New-Object Text.UTF8Encoding($true)));W ('SAVE '+$p)}catch{W ('ERR  EVENT '+$ln+' : '+$_.Exception.Message)}}else{W ('  '+$ln+' : no event in this time range, no file saved')}}};",
+    "[IO.File]::WriteAllLines($p,[string[]]$txt,(New-Object Text.UTF8Encoding($true)));W ('SAVE '+$p)}catch{W ('ERR  EVENT '+$ln+' : '+$_.Exception.Message)}}else{try{if(-not(Test-Path $out)){New-Item -Path $out -ItemType Directory -Force -ErrorAction Stop|Out-Null};$p=Join-Path $out ('EVENT_'+$ln+'.txt');[IO.File]::WriteAllLines($p,[string[]]@('# '+$ln+' : no event '+$f.ToString('yyyy-MM-dd HH:mm:ss',$inv)+' -> '+$t.ToString('yyyy-MM-dd HH:mm:ss',$inv)+$(if($any){' (all levels)'}else{' (Error/Warning + boot/shutdown)'})),(New-Object Text.UTF8Encoding($true)));W ('SAVE '+$p+' (no event)')}catch{W ('ERR  EVENT '+$ln+' : '+$_.Exception.Message)}}}};",
     "W 'DONE EVENT'"
   ].join('');
 }
@@ -224,7 +228,10 @@ var pullState = (function () {
   try {
     var j = JSON.parse(localStorage.getItem(PULL_KEY) || 'null');
     if (j) {
-      if (Array.isArray(j.rooms)) s.rooms = j.rooms;
+      if (Array.isArray(j.rooms)) {
+        var known = Array.isArray(j.known) ? j.known : PULL_ROOMS.map(function (r) { return r.id; }).filter(function (x) { return x !== 'OPOS'; });
+        s.rooms = PULL_ROOMS.map(function (r) { return r.id; }).filter(function (x) { return j.rooms.indexOf(x) >= 0 || known.indexOf(x) < 0; }); // rooms added later start on
+      }
       if (j.startup != null) s.startup = !!j.startup;
       if (Array.isArray(j.evLogs)) s.evLogs = j.evLogs.filter(function (x) { return PULL_EVLOGS.some(function (r) { return r.id === x; }); });
       ['evAll', 'evShow', 'evSave', 'sys', 'sysSave', 'sysMore'].forEach(function (k) { if (j[k] != null) s[k] = !!j[k]; });
@@ -233,7 +240,7 @@ var pullState = (function () {
   return s;
 })();
 function savePull() {
-  try { localStorage.setItem(PULL_KEY, JSON.stringify({ rooms: pullState.rooms, startup: pullState.startup, evLogs: pullState.evLogs, evAll: pullState.evAll, evShow: pullState.evShow, evSave: pullState.evSave, sys: pullState.sys, sysSave: pullState.sysSave, sysMore: pullState.sysMore })); } catch (e) {}
+  try { localStorage.setItem(PULL_KEY, JSON.stringify({ rooms: pullState.rooms, known: PULL_ROOMS.map(function (r) { return r.id; }), startup: pullState.startup, evLogs: pullState.evLogs, evAll: pullState.evAll, evShow: pullState.evShow, evSave: pullState.evSave, sys: pullState.sys, sysSave: pullState.sysSave, sysMore: pullState.sysMore })); } catch (e) {}
 }
 
 function renderPullEv() {
@@ -262,7 +269,7 @@ function renderPullRooms() {
   $('pullRooms').innerHTML = PULL_ROOMS.map(function (r, i) {
     var on = pullState.rooms.indexOf(r.id) >= 0;
     return '<label class="room' + (on ? ' on' : '') + '"><input type="checkbox" data-room="' + r.id + '"' + (on ? ' checked' : '') + '>' +
-      '<span class="room-no">' + (i + 1) + '</span><span class="room-txt"><b>' + r.id + '</b><code>C:\\Store\\' + esc(r.path) + '</code><span class="sub">ตัวอย่างไฟล์: ' + esc(r.ex) + '</span></span></label>';
+      '<span class="room-no">' + (i + 1) + '</span><span class="room-txt"><b>' + r.id + '</b><code>' + esc(roomDir(r)) + '</code><span class="sub">ตัวอย่างไฟล์: ' + esc(r.ex) + '</span></span></label>';
   }).join('');
   Array.prototype.forEach.call($('pullRooms').querySelectorAll('[data-room]'), function (cb) {
     cb.onchange = function () {

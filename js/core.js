@@ -1,7 +1,7 @@
 /* ===== core: pure log parsing & analysis (no DOM) ===== */
 var Core = (function () {
-  var SRC_ORDER = ['ACT', 'ITP', 'DEBUG', 'MSG', 'COU', 'EDC', 'CMS', 'SMF', 'PMS', 'BOOT', 'WIN', 'OTHER'];
-  var SRC_LABEL = { ACT: 'Activity', ITP: 'ITP', DEBUG: 'Debug', MSG: 'Msg', COU: 'Counter Service', EDC: 'EDC', CMS: 'CMS', SMF: 'SignOn (SMF)', PMS: 'PMS', BOOT: 'ITP Startup', WIN: 'Windows Event', OTHER: 'อื่น ๆ' };
+  var SRC_ORDER = ['ACT', 'ITP', 'DEBUG', 'MSG', 'COU', 'EDC', 'CMS', 'SMF', 'PMS', 'BOOT', 'WIN', 'OPOS', 'OTHER'];
+  var SRC_LABEL = { ACT: 'Activity', ITP: 'ITP', DEBUG: 'Debug', MSG: 'Msg', COU: 'Counter Service', EDC: 'EDC', CMS: 'CMS', SMF: 'SignOn (SMF)', PMS: 'PMS', BOOT: 'ITP Startup', WIN: 'Windows Event', OPOS: 'OPOS (NEC)', OTHER: 'อื่น ๆ' };
 
   var DEFAULTS = {
     gapMin: 6,
@@ -146,6 +146,17 @@ var Core = (function () {
     return { t: Date.UTC(y, +m[2] - 1, +m[3], +m[4], +m[5], +m[6], ms), len: m[0].length };
   }
 
+  /* NEC OPOS LOGGER (C:\Opos\Nec\LOGGER\POSLOG.00n, BackupLog.nnn): no year in the line, e.g.
+     0076 12/09 11:04:40:561 52 02 29cc 0114 06d4 0042 KBD_KeyMSG: hWND=... PID=0xf9c TID=0x165c
+     len  MM/dd HH:mm:ss:fff mod lvl seq  pid  tid  msglen  message */
+  var OPOS_RE = /^[0-9a-f]{4} (\d\d)\/(\d\d) (\d\d):(\d\d):(\d\d):(\d{3}) ([0-9a-f]{2}) ([0-9a-f]{2}) [0-9a-f]+ ([0-9a-f]+) ([0-9a-f]+) [0-9a-f]+ ?(.*)$/i;
+  var OPOS_NOISE = /^(BuzzRing_DirectSound (Start|End)|POSIOC_DRVBUZZ_RING)/;
+  function oposYear(mo, d, hint) {
+    if (hint) return hint;
+    var now = new Date(), y = now.getFullYear();
+    return Date.UTC(y, mo - 1, d) > Date.UTC(y, now.getMonth(), now.getDate() + 1) ? y - 1 : y; // a December log read in January
+  }
+
   function splitFields(raw, tsLen) {
     var p = raw.slice(tsLen).split('|');
     var r = { lvl: (p[1] || '').trim(), thr: (p[2] || '').trim(), cls: (p[3] || '').trim(), logger: '', msg: '' };
@@ -165,13 +176,28 @@ var Core = (function () {
     return r;
   }
 
-  function parseText(text) {
-    var lines = text.split('\n'), res = [], last = null;
+  // opt.year: year for logs whose lines carry none (OPOS), e.g. from the pull folder name
+  function parseText(text, opt) {
+    var lines = text.split('\n'), res = [], last = null, yr = opt && opt.year;
     for (var i = 0; i < lines.length; i++) {
       var raw = lines[i];
       if (raw.charCodeAt(raw.length - 1) === 13) raw = raw.slice(0, -1);
       if (i === 0 && raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
+      if (raw.indexOf('\u0000') >= 0) raw = raw.replace(/\u0000+/g, '').trim(); // OPOS files are padded with NUL to 1 MB
       if (!raw) continue;
+      var om = OPOS_RE.exec(raw);
+      if (om) {
+        var omsg = om[11].trim();
+        if (OPOS_NOISE.test(omsg)) continue; // 4 buzzer lines per key press
+        var ot = Date.UTC(oposYear(+om[1], +om[2], yr), +om[1] - 1, +om[2], +om[3], +om[4], +om[5], +om[6]);
+        // "PNAME=<exe>" is its own line right after KBD_KeyMSG: join them so one line says which program got the key
+        if (/^PNAME=/.test(omsg) && last && last.opos && last.t === ot && /^KBD_KeyMSG/.test(last.msg) && last.msg.indexOf('PNAME=') < 0) {
+          last.msg += ' ' + omsg; last.raw += '\n' + raw; continue;
+        }
+        last = { t: ot, ln: i + 1, lvl: om[8] === '01' ? 'DEBUG' : 'INFO', thr: om[10], cls: om[7], meth: '', code: '', logger: 'log.opos', msg: omsg, raw: raw, opos: 1 };
+        res.push(last);
+        continue;
+      }
       var ts = parseTs(raw);
       if (!ts) {
         if (last) { last.raw += '\n' + raw; last.msg += ' ⏎ ' + raw.trim(); }
@@ -195,11 +221,12 @@ var Core = (function () {
     ['SMF', /\|log\.smf\./i],
     ['PMS', /\|log\.saf\.pms/i],
     ['WIN', /\|log\.win\./],
+    ['OPOS', /^[0-9a-f]{4} \d\d\/\d\d \d\d:\d\d:\d\d:\d{3} [0-9a-f]{2} [0-9a-f]{2} /i],
     ['EDC', /SmartTermProxy|Cappuccino|SendCommand2EDC|WriteLogJCS|ReadKey Call|GetSystemInfo/]
   ];
   var FOLDER_MAP = [
     [/^(cou|counter|cs)/i, 'COU'], [/^debug/i, 'DEBUG'], [/^(act|activity)/i, 'ACT'],
-    [/^itp/i, 'ITP'], [/^(msg|message)/i, 'MSG'], [/^edc/i, 'EDC'], [/^cms/i, 'CMS'], [/^(smf|signon)/i, 'SMF'], [/^pms/i, 'PMS'], [/^winevent/i, 'WIN']
+    [/^itp/i, 'ITP'], [/^(msg|message)/i, 'MSG'], [/^edc/i, 'EDC'], [/^cms/i, 'CMS'], [/^(smf|signon)/i, 'SMF'], [/^pms/i, 'PMS'], [/^winevent/i, 'WIN'], [/^(opos|logger)$/i, 'OPOS']
   ];
 
   function detectType(entries, path) {
@@ -441,7 +468,7 @@ var Core = (function () {
     var tailEnd = start + 60000; if (end !== null && end < tailEnd) tailEnd = end - 1;
     for (var x = s0; x < idx.length && all[idx[x]].t <= tailEnd; x++) {
       var en = all[idx[x]], m, ii = idx[x];
-      if (en.t > start && !/^(EDC|MSG|COU|CMS|SMF|PMS|BOOT|OTHER)$/.test(en.src)) continue; // peripheral logs may keep writing a few seconds after the UI stops
+      if (en.t > start && !/^(EDC|MSG|COU|CMS|SMF|PMS|BOOT|WIN|OPOS|OTHER)$/.test(en.src)) continue; // peripheral logs may keep writing a few seconds after the UI stops
       if (en.rst) jpush({ t: en.t, i: ii, src: en.src, kind: 'rst', text: 'Restart: ' + en.rst });
       if (en.src === 'ACT' && (m = STATE_RE.exec(en.msg))) {
         c.lastState = { state: m[1], func: m[2], stepNo: m[3], step: m[4], t: en.t, i: ii };
